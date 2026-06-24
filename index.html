@@ -107,7 +107,9 @@
       <label>license.dat içeriği:</label>
       <textarea id="out" class="out" readonly></textarea>
       <div class="mini" id="payloadInfo"></div>
-      <button type="button" class="accent" id="shareBtn">Dosyayı Paylaş / Kaydet (license.dat)</button>
+      <button type="button" class="accent" id="shareZipBtn">WhatsApp / Paylaş — license.zip (önerilen)</button>
+      <div class="mini">WhatsApp <code>.dat</code> dosyasını medya sanıp göndermez; bu yüzden <b>license.zip</b> içinde gönderilir. Alıcı açınca tam adıyla <b>license.dat</b> çıkar.</div>
+      <button type="button" id="shareDatBtn">Ham license.dat paylaş/kaydet (AirDrop · Mail · Dosyalar)</button>
       <button type="button" id="copyBtn">İçeriği Kopyala</button>
     </div>
   </div>
@@ -214,12 +216,11 @@
     ta.remove(); return ok;
   }
 
-  function shareFile(filename, text){
-    var blob=new Blob([text], {type:"application/octet-stream"});
+  function shareBlobFile(filename, blob){
     try{
-      var file=new File([blob], filename, {type:"application/octet-stream"});
+      var file=new File([blob], filename, {type:blob.type||"application/octet-stream"});
       if(navigator.canShare && navigator.canShare({files:[file]}) && navigator.share){
-        // iOS paylaşım sayfası → WhatsApp/Mail/AirDrop/Dosyalar (license.dat belge olarak)
+        // iOS paylaşım sayfası → WhatsApp/Mail/AirDrop/Dosyalar
         navigator.share({files:[file], title:filename}).then(function(){
           setStatus($("signStatus"), "✓ Paylaşıldı.", true);
         }).catch(function(e){
@@ -236,6 +237,31 @@
     var a=document.createElement("a"); a.href=url; a.download=filename;
     document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+
+  // ---- Tek dosyalık "stored" (sıkıştırmasız) ZIP üretimi (WhatsApp uyumu) ----
+  function crc32(data){
+    var crc=-1;
+    for(var i=0;i<data.length;i++){
+      var c=(crc ^ data.charCodeAt(i)) & 0xFF;
+      for(var k=0;k<8;k++){ c=(c&1)?(0xEDB88320 ^ (c>>>1)):(c>>>1); }
+      crc=(crc>>>8) ^ c;
+    }
+    return (crc ^ -1) >>> 0;
+  }
+  function makeZipBlob(innerName, dataStr){
+    var data=forge.util.encodeUtf8(dataStr), name=forge.util.encodeUtf8(innerName);
+    var crc=crc32(data), len=data.length;
+    function u16(n){ return String.fromCharCode(n&0xFF,(n>>>8)&0xFF); }
+    function u32(n){ return String.fromCharCode(n&0xFF,(n>>>8)&0xFF,(n>>>16)&0xFF,(n>>>24)&0xFF); }
+    var lfh="PK\x03\x04"+u16(20)+u16(0)+u16(0)+u16(0)+u16(0)+u32(crc)+u32(len)+u32(len)+u16(name.length)+u16(0)+name;
+    var dataSection=lfh+data;
+    var cdh="PK\x01\x02"+u16(20)+u16(20)+u16(0)+u16(0)+u16(0)+u16(0)+u32(crc)+u32(len)+u32(len)+u16(name.length)+u16(0)+u16(0)+u16(0)+u16(0)+u32(0)+u32(0)+name;
+    var eocd="PK\x05\x06"+u16(0)+u16(0)+u16(1)+u16(1)+u32(cdh.length)+u32(dataSection.length)+u16(0);
+    var zipStr=dataSection+cdh+eocd;
+    var arr=new Uint8Array(zipStr.length);
+    for(var i=0;i<zipStr.length;i++){ arr[i]=zipStr.charCodeAt(i)&0xFF; }
+    return new Blob([arr], {type:"application/zip"});
   }
 
   // ---- Kalıcı saklama (localStorage; yalnız bu cihazda) ----
@@ -322,9 +348,14 @@
       setStatus($("signStatus"), "✗ "+(e.message||e), false);
     });
   });
-  $("shareBtn").addEventListener("click", function(){
-    var name=($("fname").value.trim())||"license.dat";
-    shareFile(name, $("out").value);
+  $("shareZipBtn").addEventListener("click", function(){
+    var dat=($("fname").value.trim())||"license.dat";
+    var zipName=dat.replace(/\.[^./\\]*$/,"")+".zip";   // license.dat -> license.zip
+    shareBlobFile(zipName, makeZipBlob(dat, $("out").value));
+  });
+  $("shareDatBtn").addEventListener("click", function(){
+    var dat=($("fname").value.trim())||"license.dat";
+    shareBlobFile(dat, new Blob([$("out").value], {type:"application/octet-stream"}));
   });
   $("copyBtn").addEventListener("click", function(){
     copyText($("out").value).then(function(ok){
